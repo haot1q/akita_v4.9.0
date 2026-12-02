@@ -45,23 +45,7 @@ func (c *Comp) LineRangePrefix(pid vm.PID, address, length uint64, fullWrite boo
 				kind = "cold_overwrite"
 			}
 			set := &dir.Sets[(tag/line)%sets]
-			// Match FindVictim: invalid ways first, then LRU valid ways.
-			victimNumber := i / sets
-			for _, valid := range []bool{false, true} {
-				for _, candidate := range set.LRUQueue {
-					if candidate.IsValid != valid {
-						continue
-					}
-					if victimNumber == 0 {
-						block = candidate
-						break
-					}
-					victimNumber--
-				}
-				if block != nil {
-					break
-				}
-			}
+			block = rangeVictim(set, i/sets)
 			if block.IsValid && block.IsDirty {
 				kind = "dirty_victim"
 			}
@@ -78,6 +62,23 @@ func (c *Comp) LineRangePrefix(pid vm.PID, address, length uint64, fullWrite boo
 		prefixBytes += line
 	}
 	return action, prefixBytes
+}
+
+// rangeVictim selects invalid ways first, then valid ways in LRU order.
+// The caller stops the prefix if the selected block is busy.
+func rangeVictim(set *cache.Set, index uint64) *cache.Block {
+	for _, valid := range []bool{false, true} {
+		for _, block := range set.LRUQueue {
+			if block.IsValid != valid {
+				continue
+			}
+			if index == 0 {
+				return block
+			}
+			index--
+		}
+	}
+	return nil
 }
 
 // ColdReadRangeFallback preserves the all-or-nothing cold fill API.

@@ -37,7 +37,8 @@ func TestColdReadRangeHonorsActualState(t *testing.T) {
 	if why := c.ColdReadRangeFallback(0, 320, 128); why != "dirty_victim" {
 		t.Fatal(why)
 	}
-	if err := c.InstallColdReadRange(0, 320, image[:128]); err == nil || !victim.IsDirty || c.directory.Lookup(0, 320) != nil {
+	err := c.InstallColdReadRange(0, 320, image[:128])
+	if err == nil || !victim.IsDirty || c.directory.Lookup(0, 320) != nil {
 		t.Fatal("dirty fallback changed the cache")
 	}
 	if why := c.ColdReadRangeFallback(0, 384, 64); why != "" {
@@ -50,7 +51,8 @@ func TestColdReadRangeHonorsActualState(t *testing.T) {
 	if other == victim {
 		t.Fatal("test requires two different ways in the same set")
 	}
-	if err := c.InstallColdReadRange(0, 320, image[:64]); err != nil || c.directory.Lookup(0, protectedTag) != victim || c.directory.Lookup(0, 320) != other {
+	err = c.InstallColdReadRange(0, 320, image[:64])
+	if err != nil || c.directory.Lookup(0, protectedTag) != victim || c.directory.Lookup(0, 320) != other {
 		t.Fatal("replacement did not respect the old LRU order", err)
 	}
 	c.mshr.Add(0, 448)
