@@ -29,6 +29,16 @@ func (p *topParser) Tick() bool {
 	}
 
 	switch req := req.(type) {
+	case *mem.FetchAddReq:
+		u := p.cache.atomic
+		if u == nil || req.Address%8 != 0 {
+			panic("unsupported fetch-add")
+		}
+		if u.used >= u.cfg.QueueEntries {
+			return false
+		}
+		u.used++
+		trans.add = req
 	case *mem.ReadReq:
 		trans.read = req
 	case *mem.WriteReq:

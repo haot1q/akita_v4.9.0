@@ -206,14 +206,14 @@ func (ds *directoryStage) handleReadMiss(trans *transaction) bool {
 }
 
 func (ds *directoryStage) doWrite(trans *transaction) bool {
-	write := trans.write
-	cachelineID, _ := getCacheLineID(write.Address, ds.cache.log2BlockSize)
+	req := trans.accessReq()
+	cachelineID, _ := getCacheLineID(req.GetAddress(), ds.cache.log2BlockSize)
 
-	mshrEntry := ds.cache.mshr.Query(write.PID, cachelineID)
+	mshrEntry := ds.cache.mshr.Query(req.GetPID(), cachelineID)
 	if mshrEntry != nil {
 		ok := ds.doWriteMSHRHit(trans, mshrEntry)
 		tracing.AddTaskStep(
-			tracing.MsgIDAtReceiver(trans.write, ds.cache),
+			tracing.MsgIDAtReceiver(req, ds.cache),
 			ds.cache,
 			"write-mshr-hit",
 		)
@@ -221,12 +221,12 @@ func (ds *directoryStage) doWrite(trans *transaction) bool {
 		return ok
 	}
 
-	block := ds.cache.directory.Lookup(trans.write.PID, cachelineID)
+	block := ds.cache.directory.Lookup(req.GetPID(), cachelineID)
 	if block != nil {
 		ok := ds.doWriteHit(trans, block)
 		if ok {
 			tracing.AddTaskStep(
-				tracing.MsgIDAtReceiver(trans.write, ds.cache),
+				tracing.MsgIDAtReceiver(req, ds.cache),
 				ds.cache,
 				"write-hit",
 			)
@@ -238,7 +238,7 @@ func (ds *directoryStage) doWrite(trans *transaction) bool {
 	ok := ds.doWriteMiss(trans)
 	if ok {
 		tracing.AddTaskStep(
-			tracing.MsgIDAtReceiver(trans.write, ds.cache),
+			tracing.MsgIDAtReceiver(req, ds.cache),
 			ds.cache,
 			"write-miss",
 		)
@@ -273,7 +273,7 @@ func (ds *directoryStage) doWriteHit(
 func (ds *directoryStage) doWriteMiss(trans *transaction) bool {
 	write := trans.write
 
-	if ds.isWritingFullLine(write) {
+	if write != nil && ds.isWritingFullLine(write) {
 		return ds.writeFullLineMiss(trans)
 	}
 
@@ -297,8 +297,8 @@ func (ds *directoryStage) writeFullLineMiss(trans *transaction) bool {
 }
 
 func (ds *directoryStage) writePartialLineMiss(trans *transaction) bool {
-	write := trans.write
-	cachelineID, _ := getCacheLineID(write.Address, ds.cache.log2BlockSize)
+	write := trans.accessReq()
+	cachelineID, _ := getCacheLineID(write.GetAddress(), ds.cache.log2BlockSize)
 
 	if ds.cache.mshr.IsFull() {
 		return false
@@ -361,14 +361,14 @@ func (ds *directoryStage) writeToBank(
 		return false
 	}
 
-	addr := trans.write.Address
+	addr := trans.accessReq().GetAddress()
 	cachelineID, _ := getCacheLineID(addr, ds.cache.log2BlockSize)
 
 	ds.cache.directory.Visit(block)
 	block.IsLocked = true
 	block.Tag = cachelineID
 	block.IsValid = true
-	block.PID = trans.write.PID
+	block.PID = trans.accessReq().GetPID()
 	trans.block = block
 	trans.action = bankWriteHit
 
@@ -382,6 +382,11 @@ func (ds *directoryStage) evict(
 	trans *transaction,
 	victim *cache.Block,
 ) bool {
+	// A refetched line can become dirty again before its previous write
+	// returns. Keep at most one forwarding source per line in atomic mode.
+	if ds.cache.atomic != nil && ds.cache.writeBuffer.hasEviction(victim.Tag) {
+		return false
+	}
 	bankNum := bankID(victim,
 		ds.cache.directory.WayAssociativity(), len(ds.cache.dirToBankBuffers))
 	bankBuf := ds.cache.dirToBankBuffers[bankNum]
@@ -390,19 +395,8 @@ func (ds *directoryStage) evict(
 		return false
 	}
 
-	var (
-		addr uint64
-		pid  vm.PID
-	)
-
-	if trans.read != nil {
-		addr = trans.read.Address
-		pid = trans.read.PID
-	} else {
-		addr = trans.write.Address
-		pid = trans.write.PID
-	}
-
+	req := trans.accessReq()
+	addr, pid := req.GetAddress(), req.GetPID()
 	cacheLineID, _ := getCacheLineID(addr, ds.cache.log2BlockSize)
 
 	ds.updateTransForEviction(trans, victim, pid, cacheLineID)
@@ -484,22 +478,8 @@ func (ds *directoryStage) fetch(
 	trans *transaction,
 	block *cache.Block,
 ) bool {
-	var (
-		addr uint64
-		pid  vm.PID
-		req  mem.AccessReq
-	)
-
-	if trans.read != nil {
-		req = trans.read
-		addr = trans.read.Address
-		pid = trans.read.PID
-	} else {
-		req = trans.write
-		addr = trans.write.Address
-		pid = trans.write.PID
-	}
-
+	req := trans.accessReq()
+	addr, pid := req.GetAddress(), req.GetPID()
 	cacheLineID, _ := getCacheLineID(addr, ds.cache.log2BlockSize)
 
 	bankNum := bankID(block,

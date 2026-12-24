@@ -46,6 +46,7 @@ type Comp struct {
 	log2BlockSize       uint64
 	numReqPerCycle      int
 
+	atomic               *fetchAddUnit
 	state                cacheState
 	inFlightTransactions []*transaction
 	evictingList         map[uint64]bool
@@ -80,6 +81,9 @@ func (m *middleware) Tick() bool {
 func (m *middleware) runPipeline() bool {
 	madeProgress := false
 
+	if m.atomic != nil {
+		madeProgress = m.atomic.tick(m.Comp)
+	}
 	madeProgress = m.runStage(m.mshrStage) || madeProgress
 
 	for _, bs := range m.bankStages {
@@ -111,6 +115,9 @@ func (c *Comp) discardInflightTransactions() {
 		}
 	}
 
+	if c.atomic != nil {
+		c.atomic = newFetchAddUnit(c.atomic.cfg)
+	}
 	c.dirStage.Reset()
 
 	for _, bs := range c.bankStages {

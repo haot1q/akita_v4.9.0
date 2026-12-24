@@ -325,6 +325,9 @@ func (wb *writeBufferStage) processDataReadyRsp(
 
 func (wb *writeBufferStage) combineData(mshrEntry *cache.MSHREntry) {
 	mshrEntry.Block.DirtyMask = make([]bool, 1<<wb.cache.log2BlockSize)
+	if wb.cache.atomic != nil && hasFetchAdd(mshrEntry) {
+		return
+	}
 	for _, t := range mshrEntry.Requests {
 		trans := t.(*transaction)
 		if trans.read != nil {
@@ -416,4 +419,9 @@ func (wb *writeBufferStage) tooManyInflightEvictions() bool {
 
 func (wb *writeBufferStage) Reset() {
 	wb.cache.writeBufferBuffer.Clear()
+}
+
+func (wb *writeBufferStage) hasEviction(tag uint64) bool {
+	matches := func(t *transaction) bool { return t.evictingAddr == tag }
+	return slices.ContainsFunc(wb.pendingEvictions, matches) || slices.ContainsFunc(wb.inflightEviction, matches)
 }

@@ -271,6 +271,11 @@ func (s *bankStage) finalizeReadHit(trans *transaction) bool {
 }
 
 func (s *bankStage) finalizeWriteHit(trans *transaction) bool {
+	if trans.add != nil {
+		s.cache.atomic.enqueue(trans.block, []interface{}{trans})
+		s.inflightTransCount--
+		return true
+	}
 	if !s.cache.topPort.CanSend() {
 		return false
 	}
@@ -353,14 +358,19 @@ func (s *bankStage) finalizeBankWriteFetched(
 
 	mshrEntry := trans.mshrEntry
 	block := mshrEntry.Block
-	s.cache.mshrStageBuffer.Push(mshrEntry)
+	ordered := s.cache.atomic != nil && hasFetchAdd(mshrEntry)
+	if ordered {
+		s.cache.atomic.enqueue(block, mshrEntry.Requests)
+	} else {
+		s.cache.mshrStageBuffer.Push(mshrEntry)
+	}
 
 	err := s.cache.storage.Write(block.CacheAddress, mshrEntry.Data)
 	if err != nil {
 		panic(err)
 	}
 
-	block.IsLocked = false
+	block.IsLocked = ordered
 	block.IsValid = true
 
 	s.inflightTransCount--

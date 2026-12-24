@@ -195,3 +195,37 @@ The writeback cache implements a write buffer. The write buffer holds the data t
 
 
 
+
+## Optional native fetch-add
+
+Enable only for a 64-byte-line cache with a single physical Home and a
+consistent PID per line. The following values are exploratory test inputs,
+not calibrated hardware defaults.
+
+```go
+cfg := writeback.FetchAddConfig{
+    Ports: 2, QueueEntries: 8, IssueIntervalCycles: 1, ALULatencyCycles: 3,
+}
+l2 := builder.WithFetchAdd(cfg).Build(name)
+effective, enabled := l2.FetchAddConfig()
+req := mem.NewFetchAddReq(src, l2.GetPortByName("Top").AsRemote(), pid, addr, operand)
+```
+
+Validate capability, ownership, bounds and alignment before submission.
+Retry only rejected sends. Match the DataReadyRsp by RespondTo and decode
+its eight bytes as the old little-endian uint64. The request has fixed width.
+A disabled receiver, misalignment or invalid resources are programming errors.
+
+The parser reserves a slot through response enqueue. Hits use the bank
+pipeline. Misses use the usual fill and eviction paths. A line containing
+an add stays locked through ordered replay of its merged requests. Each
+port can issue once per configured interval. After the ALU latency, a free
+response slot allows one modulo-2^64 update and response together. Only
+the addressed eight bytes become dirty in addition to existing dirty bytes.
+Independent lines may overlap. Another dirty eviction of the same line waits
+for the previous write acknowledgement to avoid stale forwarding.
+
+Range operations retain their existing exclusive-idle checks. The caller
+owns external scheduling, domain isolation, routing and synchronization.
+Drain before changing ownership or invalidating. Discarding in-flight work
+does not provide completion guarantees.
