@@ -12,6 +12,7 @@ import (
 
 // A Builder can build writeback caches
 type Builder struct {
+	fetchAdd            *FetchAddConfig
 	engine              sim.Engine
 	freq                sim.Freq
 	addressToPortMapper mem.AddressToPortMapper
@@ -174,6 +175,12 @@ func (b Builder) WithRemotePorts(ports ...sim.RemotePort) Builder {
 // Build creates a usable writeback cache.
 func (b Builder) Build(name string) *Comp {
 	cache := new(Comp)
+	if b.fetchAdd != nil {
+		if b.log2BlockSize != 6 {
+			panic("fetch-add requires 64-byte lines")
+		}
+		cache.atomic = newFetchAddUnit(*b.fetchAdd)
+	}
 	cache.TickingComponent = sim.NewTickingComponent(
 		name, b.engine, b.freq, cache)
 

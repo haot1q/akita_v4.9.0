@@ -27,6 +27,7 @@ type transaction struct {
 	action
 
 	id                string
+	add               *mem.FetchAddReq
 	read              *mem.ReadReq
 	write             *mem.WriteReq
 	flush             *cache.FlushReq
@@ -45,6 +46,9 @@ type transaction struct {
 }
 
 func (t transaction) accessReq() mem.AccessReq {
+	if t.add != nil {
+		return t.add
+	}
 	if t.read != nil {
 		return t.read
 	}
